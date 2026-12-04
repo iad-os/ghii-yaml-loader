@@ -1,6 +1,5 @@
 {
   "compilerOptions": {
-
     /* Visit https://aka.ms/tsconfig.json to read more about this file */
     // "resolveJsonModule": true,
     /* Basic Options */
@@ -48,6 +47,9 @@
     "typeRoots": [
       "./node_modules/@types"
     ] /* List of folders to include type definitions from. */,
+    "types": [
+      "node"
+    ] /* TypeScript >= 6 no longer loads every @types package automatically. */,
     // "types": [],                           /* Type declaration files to be included in compilation. */
     "allowSyntheticDefaultImports": true /* Allow default imports from modules with no default export. This does not affect code emit, just typechecking. */,
     "esModuleInterop": true /* Enables emit interoperability between CommonJS and ES Modules via creation of namespace objects for all imports. Implies 'allowSyntheticDefaultImports'. */,
@@ -66,6 +68,7 @@
     "forceConsistentCasingInFileNames": true /* Disallow inconsistently-cased references to the same file. */
   },
   "exclude": [
-    "vitest.config.ts"
+    "vitest.config.ts",
+    "src/**/__test__"
   ]
 }

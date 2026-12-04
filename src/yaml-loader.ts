@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Loader } from '@ghii/ghii-v2';
-import yaml from 'js-yaml';
+import { loadAll } from 'js-yaml';
 
 /**
  * Creates a YAML file loader function for use with GHII configuration manager.
@@ -100,7 +100,13 @@ export default function yamlLoader<T extends Record<string, unknown> = Record<st
         const yamlContent = await readFile(sourcePath, {
           encoding: 'utf8',
         });
-        return yaml.load(yamlContent) as T;
+        // js-yaml v5 default: YAML 1.2 Core schema (no merge keys, no timestamps)
+        const documents = loadAll(yamlContent);
+        if (documents.length > 1) {
+          throw new Error(`expected a single YAML document, found ${documents.length}`);
+        }
+        // An empty (or comments-only) file has no document: treat it as an empty configuration
+        return (documents[0] ?? {}) as T;
       }
       // Path exists but is not a file (likely a directory)
       const msg = `Source ${sourcePath} is not a file`;

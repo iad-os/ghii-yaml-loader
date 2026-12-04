@@ -26,7 +26,8 @@ npm install @ghii/ghii-v2
 
 ## Requirements
 
-- Node.js >= 22.0.0
+- Node.js >= 24.0.0
+- `@ghii/ghii-v2` >= 0.0.8 (peer dependency)
 
 ## Usage
 
@@ -339,6 +340,112 @@ The loader handles several error scenarios:
 2. **Path is a directory**: Logs "Source {path} is not a file"
 3. **File deleted after loader creation**: Logs "FILE DELETED OR A DIRECTORY"
 4. **YAML parsing errors**: Handled by `js-yaml` library
+5. **Multiple YAML documents** (`---`): Treated as an error, the loader expects a single document
+
+An empty (or comments-only) YAML file is loaded as an empty object `{}`.
+
+## YAML Parsing
+
+Files are parsed with [`js-yaml`](https://github.com/nodeca/js-yaml) v5 using its default **YAML 1.2 Core schema**.
+Supported:
+
+- Booleans: `true` / `false` only (any case: `true`, `True`, `TRUE`). `yes`, `no`, `on`, `off`, `y`, `n` are strings
+- Integers: decimal (`42`), octal with the `0o` prefix (`0o755`) and hexadecimal (`0x1F`). `0755` is the decimal `755`
+- Floats, including `.inf`, `-.inf` and `.nan`
+- Nulls: `~`, `null` or an empty value
+- Anchors and aliases (`&name` / `*name`)
+
+Not supported (YAML 1.1 only): merge keys (`<<`), timestamps as `Date`, and the `!!timestamp`, `!!binary`,
+`!!set`, `!!omap` and `!!pairs` tags. See [Migrating from v1](#migrating-from-v1).
+
+## Migrating from v1
+
+v2 is a **breaking release**:
+
+| | v1 | v2 |
+| --- | --- | --- |
+| Node.js | >= 22 | **>= 24** |
+| `@ghii/ghii-v2` (peer) | ~0.0.5 | **~0.0.8** |
+| `js-yaml` / schema | v4, YAML 1.1 extensions on by default | **v5, YAML 1.2 Core** |
+| Empty or comments-only file | `undefined` / `null` | `{}` |
+
+The loader API (`yamlLoader(options, ...filePathToken)`) has not changed. **Your YAML files need changes only if
+they use one of the YAML 1.1 features below.**
+
+### What changes in YAML files
+
+| YAML | v1 result | v2 result | How to migrate |
+| --- | --- | --- | --- |
+| `<<: *base` (merge key) | keys of `base` merged in | ⚠️ **silently** kept as a literal `"<<"` key | Write the keys out, or move shared values to a separate file loaded first (see below) |
+| `date: 2020-01-01` | `Date` | ⚠️ **silently** the string `"2020-01-01"` | Convert in your validation schema (e.g. `z.coerce.date()`) or with `new Date(value)` |
+| `!!timestamp 2020-01-01` | `Date` | ❌ load error | Remove the tag and convert as above |
+| `!!binary aGVsbG8=` | `Uint8Array` | ❌ load error | Remove the tag and decode the base64 string yourself: `Buffer.from(value, 'base64')` |
+| `!!set {a, b}` | `{ a: null, b: null }` | ❌ load error | Use a sequence: `[a, b]` (or a map with `null` values) |
+| `!!omap` / `!!pairs [...]` | array | ❌ load error | Remove the tag and use a sequence of maps: `[{a: 1}, {b: 2}]` |
+| `flags: 0b101` | `5` | ⚠️ **silently** the string `"0b101"` | Use decimal (`5`) or hexadecimal (`0x5`) |
+| `size: 1_000` | `1000` | ⚠️ **silently** the string `"1_000"` | Remove the underscores: `1000` |
+
+With `throwOnError: false` a load error is logged and the loader returns `{}`, so the whole file is ignored.
+
+Values marked as **silently** changed only fail if a validation schema checks them, so it is worth searching for them.
+From the project root (GNU and BSD/macOS `grep`):
+
+```bash
+grep -rnE \
+  -e '<<[[:space:]]*:' \
+  -e '!!(timestamp|binary|set|omap|pairs)' \
+  -e '(:|^[[:space:]]*-)[[:space:]]+[0-9]{4}-[0-9]{2}-[0-9]{2}([[:space:]]|T|$)' \
+  -e '(:|^[[:space:]]*-)[[:space:]]+[-+]?(0b[01_]+|[0-9]+_[0-9_.]*)[[:space:]]*$' \
+  --include='*.yaml' --include='*.yml' .
+```
+
+The search is a heuristic: quoted values (`"2020-01-01"`) are already strings and are not reported.
+
+### Replacing merge keys
+
+Before (v1):
+
+```yaml
+defaults: &defaults
+  host: localhost
+  timeout: 5000
+
+production:
+  <<: *defaults
+  host: prod.example.com
+```
+
+With v2 you can write the keys out:
+
+```yaml
+defaults: &defaults
+  host: localhost
+  timeout: 5000
+
+production:
+  host: prod.example.com
+  timeout: 5000
+```
+
+An alias without overrides still works, because aliases are part of YAML 1.2:
+
+```yaml
+staging: *defaults
+```
+
+To share values between environments, you can also use [multiple loaders](#with-multiple-loaders):
+GHII deep-merges their results, so later files override earlier ones.
+
+```yaml
+# defaults.yaml
+host: localhost
+timeout: 5000
+```
+
+```yaml
+# config.production.yaml
+host: prod.example.com
+```
 
 ## Example YAML File
 

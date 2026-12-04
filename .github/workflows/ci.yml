@@ -4,31 +4,80 @@ on:
   push:
     branches:
       - main
+  pull_request:
 
 permissions:
-  id-token: write  # Required for OIDC
   contents: read
 
 jobs:
-  publish:
-    name: publish package
+  test:
+    name: test (node ${{ matrix.node-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # keep the lowest entry aligned with "engines.node" in package.json
+        node-version: [24, 26]
 
     steps:
-      - uses: actions/checkout@v4
-      - name: 'Setup node'
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - name: Setup node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install deps
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint:ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Test
+        run: npm test -- --run
+
+      - name: Build
+        run: npm run build
+
+  publish:
+    name: publish package
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # Required for npm trusted publishing (OIDC)
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v7
+      - name: Setup node
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+          # no dependency cache in the release job (cache poisoning hardening)
 
-      - name: install deps, tests and build
+      - name: Check if version is already published
+        id: version
         run: |
-          npm ci --no-audit
-          npm run test
-          npm run build --if-present
-        env:
-          CI: true
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+            echo "$NAME@$VERSION already on npm, skipping publish"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: publish to npm
+      - name: Install deps and build
+        if: steps.version.outputs.publish == 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Publish to npm
+        if: steps.version.outputs.publish == 'true'
         run: npm publish --access=public
